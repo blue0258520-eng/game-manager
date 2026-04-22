@@ -1,176 +1,346 @@
-<!DOCTYPE html>
-<html lang="zh-TW">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>帳號管理系統</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-    <script src="https://unpkg.com/lucide@latest"></script>
-    <style>
-        body { font-family: system-ui, -apple-system, sans-serif; background-color: #ffffff; }
-        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+import React, { useState, useEffect, useMemo } from 'react';
+import { initializeApp } from 'firebase/app';
+import { 
+  getFirestore, 
+  collection, 
+  doc, 
+  setDoc, 
+  onSnapshot, 
+  deleteDoc, 
+  query 
+} from 'firebase/firestore';
+import { 
+  getAuth, 
+  signInAnonymously, 
+  signInWithCustomToken, 
+  onAuthStateChanged 
+} from 'firebase/auth';
+import { 
+  Plus, 
+  Copy, 
+  Edit2, 
+  Trash2, 
+  X, 
+  Filter, 
+  Tag, 
+  User, 
+  Server, 
+  ShieldCheck, 
+  Calendar,
+  Key,
+  Cpu,
+  Hash,
+  ChevronDown,
+  ChevronUp,
+  Check,
+  Search,
+  Mail,
+  Phone,
+  AlertCircle
+} from 'lucide-react';
+
+// Firebase 配置
+const firebaseConfig = JSON.parse(__firebase_config);
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'game-account-manager';
+
+const App = () => {
+  const [user, setUser] = useState(null);
+  const [accounts, setAccounts] = useState([]);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [copyFeedback, setCopyFeedback] = useState(null);
+  const [expandedIds, setExpandedIds] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const initialForm = {
+    no: '', roleId: '', job: '', server: '', loginMethod: '',
+    loginAccount: '', passwordCode: '', bindEmail: '', bindPhone: '',
+    botSerial: '', birthday: '', customTags: [], remark: ''
+  };
+  const [formData, setFormData] = useState(initialForm);
+  const [selectedFilters, setSelectedFilters] = useState({
+    job: [], server: [], customTags: [], loginAccount: []
+  });
+
+  // 1. 初始化身分驗證 (Rule 3)
+  useEffect(() => {
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (err) {
+        console.error("Auth Error:", err);
+        setError("身分驗證失敗，請重新整理頁面。");
+      }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      if (!currentUser) setIsLoading(true);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // 2. 監聽 Firestore 數據 (Rule 1 & 2)
+  useEffect(() => {
+    // 必須等到 user 存在才能執行 (Rule 3)
+    if (!user) return;
+
+    // 使用嚴格定義的公共路徑 (Rule 1)
+    const accountsRef = collection(db, 'artifacts', appId, 'public', 'data', 'accounts');
+    
+    // 加入錯誤回調以捕獲權限錯誤
+    const unsubscribe = onSnapshot(accountsRef, 
+      (snapshot) => {
+        const data = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+        setAccounts(data);
+        setIsLoading(false);
+        setError(null); // 清除之前的錯誤
+      }, 
+      (err) => {
+        console.error("Firestore Error:", err);
+        setError("雲端權限不足：請確保資料庫安全性規則已正確配置。");
+        setIsLoading(false);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [user]);
+
+  const labels = useMemo(() => {
+    const s = { job: new Set(), server: new Set(), tag: new Set(), acc: new Set(), method: new Set() };
+    accounts.forEach(a => {
+      if (a.job) s.job.add(a.job);
+      if (a.server) s.server.add(a.server);
+      if (a.loginAccount) s.acc.add(a.loginAccount);
+      if (a.loginMethod) s.method.add(a.loginMethod);
+      if (a.customTags) a.customTags.forEach(t => s.tag.add(t));
+    });
+    return {
+      job: Array.from(s.job).sort(),
+      server: Array.from(s.server).sort(),
+      customTags: Array.from(s.tag).sort(),
+      loginAccount: Array.from(s.acc).sort(),
+      loginMethod: Array.from(s.method).sort()
+    };
+  }, [accounts]);
+
+  const filteredAccounts = useMemo(() => {
+    return accounts.filter(acc => {
+      const mJ = selectedFilters.job.length === 0 || selectedFilters.job.includes(acc.job);
+      const mS = selectedFilters.server.length === 0 || selectedFilters.server.includes(acc.server);
+      const mA = selectedFilters.loginAccount.length === 0 || selectedFilters.loginAccount.includes(acc.loginAccount);
+      const mT = selectedFilters.customTags.length === 0 || (acc.customTags && selectedFilters.customTags.every(t => acc.customTags.includes(t)));
+      return mJ && mS && mA && mT;
+    }).sort((a, b) => (parseInt(a.no) || 0) - (parseInt(b.no) || 0));
+  }, [accounts, selectedFilters]);
+
+  const copyToClipboard = (e, text, field) => {
+    e.stopPropagation();
+    if (!text) return;
+    const el = document.createElement("textarea");
+    el.value = text;
+    document.body.appendChild(el);
+    el.select();
+    document.execCommand('copy');
+    document.body.removeChild(el);
+    setCopyFeedback(`${field} 已複製`);
+    setTimeout(() => setCopyFeedback(null), 1500);
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!user) return;
+    const id = editingId || Date.now().toString();
+    const docRef = doc(db, 'artifacts', appId, 'public', 'data', 'accounts', id);
+    try {
+      await setDoc(docRef, { ...formData, id, updatedAt: new Date().toISOString() });
+      setIsModalOpen(false);
+      setEditingId(null);
+      setFormData(initialForm);
+    } catch (err) {
+      setError("儲存失敗：您可能沒有寫入權限。");
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="h-screen w-full flex flex-col items-center justify-center bg-slate-50 font-sans">
+        <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mb-4"></div>
+        <p className="text-slate-400 font-bold animate-pulse text-sm">正在同步雲端資料...</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-screen bg-white text-slate-700 font-sans overflow-hidden">
+      {/* 側邊欄 */}
+      <aside className="w-64 bg-slate-900 flex flex-col shrink-0">
+        <div className="p-6 border-b border-slate-800">
+          <div className="flex items-center gap-3">
+            <ShieldCheck className="text-blue-400" size={22} />
+            <span className="text-lg font-black text-white tracking-tight">帳號總管</span>
+          </div>
+          {error && (
+            <div className="mt-4 p-3 bg-red-500/10 border border-red-500/20 rounded-lg flex items-start gap-2 animate-pulse">
+              <AlertCircle className="text-red-500 shrink-0" size={14} />
+              <span className="text-[10px] text-red-200 font-medium leading-tight">{error}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-4 space-y-6 custom-scrollbar">
+          <FilterSection title="伺服器" icon={<Server size={14}/>} type="server" items={labels.server} selected={selectedFilters.server} onToggle={(t, v) => setSelectedFilters(p => ({...p, [t]: p[t].includes(v) ? p[t].filter(x=>x!==v) : [...p[t], v]}))} />
+          <FilterSection title="職業" icon={<User size={14}/>} type="job" items={labels.job} selected={selectedFilters.job} onToggle={(t, v) => setSelectedFilters(p => ({...p, [t]: p[t].includes(v) ? p[t].filter(x=>x!==v) : [...p[t], v]}))} />
+          <FilterSection title="標籤" icon={<Tag size={14}/>} type="customTags" items={labels.customTags} selected={selectedFilters.customTags} onToggle={(t, v) => setSelectedFilters(p => ({...p, [t]: p[t].includes(v) ? p[t].filter(x=>x!==v) : [...p[t], v]}))} />
+        </div>
+
+        <div className="p-4 border-t border-slate-800">
+          <button onClick={() => setSelectedFilters({job:[], server:[], customTags:[], loginAccount:[]})} className="w-full py-2 text-[11px] text-slate-500 hover:text-white transition-colors font-bold">重置所有篩選</button>
+        </div>
+      </aside>
+
+      {/* 主面板 */}
+      <main className="flex-1 flex flex-col overflow-hidden">
+        <header className="px-8 py-5 border-b flex justify-between items-center bg-white z-10">
+          <div>
+            <h2 className="text-sm font-black text-slate-400 uppercase tracking-widest">數據清單</h2>
+            <p className="text-[10px] text-slate-300 font-bold mt-0.5">UID: {user?.uid || '正在驗證...'}</p>
+          </div>
+          <button onClick={() => setIsModalOpen(true)} className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2.5 rounded-xl flex items-center gap-2 font-bold text-sm shadow-xl shadow-blue-100 transition-all active:scale-95">
+            <Plus size={18} /> 新增資料
+          </button>
+        </header>
+
+        <div className="flex-1 overflow-y-auto custom-scrollbar">
+          <table className="w-full text-left border-collapse">
+            <thead className="sticky top-0 bg-white/90 backdrop-blur z-10">
+              <tr className="text-[10px] font-black text-slate-400 uppercase tracking-widest border-b">
+                <th className="px-8 py-4 w-20">No.</th>
+                <th className="px-4 py-4">角色資訊</th>
+                <th className="px-4 py-4">帳號 (複製)</th>
+                <th className="px-4 py-4 w-40">管理</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-50">
+              {filteredAccounts.map(acc => (
+                <React.Fragment key={acc.id}>
+                  <tr className={`group transition-colors hover:bg-blue-50/20 cursor-pointer ${expandedIds.includes(acc.id) ? 'bg-blue-50/30' : ''}`} onClick={() => setExpandedIds(p => p.includes(acc.id) ? p.filter(i=>i!==acc.id) : [...p, acc.id])}>
+                    <td className="px-8 py-5 font-mono text-xs font-bold text-slate-300">{acc.no}</td>
+                    <td className="px-4 py-5">
+                      <div className="text-[10px] font-black text-blue-500 uppercase">{acc.server}</div>
+                      <div className="text-sm font-black text-slate-800">{acc.job}</div>
+                    </td>
+                    <td className="px-4 py-5">
+                      <button onClick={(e) => copyToClipboard(e, acc.loginAccount, '帳號')} className="text-xs font-mono font-bold hover:text-blue-600 flex items-center gap-2">
+                        {acc.loginAccount} <Copy size={12} className="text-slate-200" />
+                      </button>
+                    </td>
+                    <td className="px-4 py-5 text-right opacity-0 group-hover:opacity-100 transition-opacity">
+                      <button onClick={(e) => { e.stopPropagation(); setEditingId(acc.id); setFormData(acc); setIsModalOpen(true); }} className="p-2 text-slate-300 hover:text-blue-600"><Edit2 size={14}/></button>
+                      <button onClick={(e) => { e.stopPropagation(); if(confirm('刪除同步？')) deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'accounts', acc.id)); }} className="p-2 text-slate-300 hover:text-red-500"><Trash2 size={14}/></button>
+                    </td>
+                  </tr>
+                  {expandedIds.includes(acc.id) && (
+                    <tr className="bg-slate-50/50">
+                      <td colSpan="4" className="px-16 py-8 border-l-4 border-blue-500">
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                          <DetailBox label="密碼代號" value={acc.passwordCode} icon={<Key size={12}/>} onCopy={(e)=>copyToClipboard(e, acc.passwordCode, '密碼')} />
+                          <DetailBox label="綁定信箱" value={acc.bindEmail} icon={<Mail size={12}/>} onCopy={(e)=>copyToClipboard(e, acc.bindEmail, '信箱')} />
+                          <DetailBox label="綁定電話" value={acc.bindPhone} icon={<Phone size={12}/>} onCopy={(e)=>copyToClipboard(e, acc.bindPhone, '電話')} />
+                          <div className="md:col-span-3">
+                            <div className="text-[10px] font-black text-slate-400 uppercase mb-2">備註說明</div>
+                            <div className="bg-white border p-4 rounded-xl text-xs text-slate-600 min-h-[60px] whitespace-pre-wrap">{acc.remark || '無備註'}</div>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </React.Fragment>
+              ))}
+            </tbody>
+          </table>
+          {filteredAccounts.length === 0 && <div className="py-40 text-center text-slate-200 font-bold">目前沒有資料</div>}
+        </div>
+      </main>
+
+      {/* 彈窗 */}
+      {isModalOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+          <div className="bg-white rounded-3xl w-full max-w-2xl shadow-2xl overflow-hidden animate-in zoom-in-95">
+            <div className="px-8 py-6 bg-slate-50 border-b flex justify-between items-center">
+              <h2 className="text-xl font-black">{editingId ? '修改帳號' : '新增帳號'}</h2>
+              <button onClick={() => setIsModalOpen(false)} className="p-2 hover:bg-white rounded-full"><X size={20}/></button>
+            </div>
+            <form onSubmit={handleSubmit} className="p-8 grid grid-cols-2 gap-4 max-h-[70vh] overflow-y-auto custom-scrollbar">
+              <Input label="流水號 *" value={formData.no} onChange={v=>setFormData({...formData, no:v})} required />
+              <Input label="角色 ID" value={formData.roleId} onChange={v=>setFormData({...formData, roleId:v})} />
+              <Input label="伺服器" value={formData.server} onChange={v=>setFormData({...formData, server:v})} />
+              <Input label="職業" value={formData.job} onChange={v=>setFormData({...formData, job:v})} />
+              <Input label="登錄帳號 *" value={formData.loginAccount} onChange={v=>setFormData({...formData, loginAccount:v})} required />
+              <Input label="密碼代碼" value={formData.passwordCode} onChange={v=>setFormData({...formData, passwordCode:v})} />
+              <div className="col-span-2">
+                <Input label="備註" value={formData.remark} onChange={v=>setFormData({...formData, remark:v})} />
+              </div>
+              <div className="col-span-2 flex gap-3 pt-6">
+                <button type="button" onClick={()=>setIsModalOpen(false)} className="flex-1 py-3 font-bold text-slate-400">取消</button>
+                <button type="submit" className="flex-1 py-3 bg-blue-600 text-white rounded-xl font-black">儲存雲端</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {copyFeedback && (
+        <div className="fixed bottom-10 left-1/2 -translate-x-1/2 bg-slate-900 text-white px-6 py-3 rounded-full shadow-2xl flex items-center gap-2 animate-bounce z-[200]">
+          <Check size={14} className="text-emerald-400" />
+          <span className="text-xs font-bold">{copyFeedback}</span>
+        </div>
+      )}
+
+      <style>{`
+        .custom-scrollbar::-webkit-scrollbar { width: 5px; }
         .custom-scrollbar::-webkit-scrollbar-thumb { background: #e2e8f0; border-radius: 10px; }
-        .main-layout { display: flex; height: 100vh; overflow: hidden; }
-        @media (max-width: 768px) { .sidebar { display: none; } }
-    </style>
-</head>
-<body>
-    <div id="root"></div>
+      `}</style>
+    </div>
+  );
+};
 
-    <script type="text/babel">
-        const { useState, useEffect, useMemo } = React;
+const FilterSection = ({ title, icon, items, selected, onToggle, type }) => (
+  <div className="space-y-3">
+    <div className="flex items-center gap-2 text-[10px] font-black text-slate-500 uppercase tracking-widest">{icon} {title}</div>
+    <div className="flex flex-wrap gap-1.5">
+      {items.map(i => (
+        <button key={i} onClick={()=>onToggle(type, i)} className={`px-2 py-1 rounded text-[10px] font-bold border transition-all ${selected.includes(i) ? 'bg-blue-600 border-blue-600 text-white' : 'bg-slate-800 border-slate-700 text-slate-400'}`}>
+          {i}
+        </button>
+      ))}
+    </div>
+  </div>
+);
 
-        const Icon = ({ name, size = 14 }) => {
-            useEffect(() => { 
-                if (window.lucide) window.lucide.createIcons();
-            }, [name]);
-            return <i data-lucide={name} style={{ width: size, height: size }}></i>;
-        };
+const DetailBox = ({ label, value, icon, onCopy }) => (
+  <div className="space-y-2">
+    <div className="text-[10px] font-black text-slate-400 uppercase flex items-center gap-1.5">{icon} {label}</div>
+    <div onClick={onCopy} className="bg-white border p-3 rounded-xl flex justify-between items-center cursor-pointer hover:border-blue-400 transition-all group">
+      <span className="text-xs font-bold text-slate-700 truncate">{value || '--'}</span>
+      <Copy size={12} className="text-slate-200 group-hover:text-blue-500" />
+    </div>
+  </div>
+);
 
-        const App = () => {
-            const [accounts, setAccounts] = useState(() => {
-                const saved = localStorage.getItem('game_acc_final');
-                return saved ? JSON.parse(saved) : [];
-            });
-            const [isModalOpen, setIsModalOpen] = useState(false);
-            const [editingId, setEditingId] = useState(null);
-            const [copyFeedback, setCopyFeedback] = useState(null);
-            const [expandedIds, setExpandedIds] = useState([]);
-            const [formData, setFormData] = useState({
-                no: '', roleId: '', job: '', server: '', loginAccount: '', passwordCode: '', bindEmail: '', bindPhone: '', remark: ''
-            });
+const Input = ({ label, value, onChange, required }) => (
+  <div className="space-y-1.5">
+    <label className="text-[10px] font-black text-slate-400 uppercase">{label}</label>
+    <input type="text" required={required} className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-bold outline-none focus:border-blue-500" value={value} onChange={e=>onChange(e.target.value)} />
+  </div>
+);
 
-            useEffect(() => {
-                localStorage.setItem('game_acc_final', JSON.stringify(accounts));
-            }, [accounts]);
-
-            const handleCopy = (e, text, label) => {
-                e.stopPropagation();
-                if (!text) return;
-                const el = document.createElement('textarea');
-                el.value = text;
-                document.body.appendChild(el);
-                el.select();
-                document.execCommand('copy');
-                document.body.removeChild(el);
-                setCopyFeedback(label);
-                setTimeout(() => setCopyFeedback(null), 1000);
-            };
-
-            return (
-                <div className="main-layout text-slate-800">
-                    <aside className="sidebar w-64 bg-slate-50 border-r flex flex-col p-6 space-y-6">
-                        <div className="font-black text-xl flex items-center gap-2">
-                            <div className="w-8 h-8 bg-black rounded flex items-center justify-center text-white text-xs">G</div>
-                            管理系統
-                        </div>
-                        <div className="text-[10px] font-bold text-slate-400 uppercase tracking-widest border-t pt-4">統計數據</div>
-                        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                            <div className="text-2xl font-black">{accounts.length}</div>
-                            <div className="text-[10px] text-slate-400 font-bold">總帳號數量</div>
-                        </div>
-                    </aside>
-
-                    <main className="flex-1 flex flex-col bg-white overflow-hidden">
-                        <header className="h-20 px-8 flex items-center justify-between border-b shrink-0">
-                            <h2 className="font-bold text-slate-400 text-sm">數據列表</h2>
-                            <button onClick={() => {
-                                const nextNo = accounts.length > 0 ? (Math.max(...accounts.map(a => parseInt(a.no) || 0)) + 1).toString() : "1";
-                                setFormData({no: nextNo, roleId:'', job:'', server:'', loginAccount:'', passwordCode:'', bindEmail:'', bindPhone:'', remark:''});
-                                setIsModalOpen(true);
-                            }} className="bg-blue-600 text-white px-6 py-2.5 rounded-xl font-bold text-sm shadow-lg shadow-blue-100 hover:bg-blue-700 transition-all">
-                                + 新增
-                            </button>
-                        </header>
-
-                        <div className="flex-1 overflow-auto custom-scrollbar">
-                            <table className="w-full text-left border-separate border-spacing-0">
-                                <thead className="bg-slate-50 sticky top-0 z-10">
-                                    <tr className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                                        <th className="px-6 py-4 w-20 border-b">編號</th>
-                                        <th className="px-2 py-4 border-b">帳號資料</th>
-                                        <th className="px-2 py-4 w-32 border-b">伺服器</th>
-                                        <th className="px-2 py-4 w-32 border-b">職業</th>
-                                        <th className="px-2 py-4 w-40 border-b">密碼代號</th>
-                                        <th className="px-6 py-4 w-24 text-right border-b">管理</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {accounts.map(acc => (
-                                        <React.Fragment key={acc.id}>
-                                            <tr className="hover:bg-slate-50 cursor-pointer group" onClick={() => setExpandedIds(p => p.includes(acc.id) ? p.filter(i=>i!==acc.id) : [...p, acc.id])}>
-                                                <td className="px-6 py-5 font-mono font-bold text-slate-300 text-sm">{acc.no}</td>
-                                                <td className="px-2 py-5" onClick={(e)=>handleCopy(e, acc.loginAccount, '帳號')}>
-                                                    <div className="font-bold text-slate-900">{acc.loginAccount}</div>
-                                                    <div className="text-[10px] text-slate-400 font-bold uppercase">{acc.roleId || '未設定ID'}</div>
-                                                </td>
-                                                <td className="px-2 py-5"><span className="px-2 py-1 bg-slate-100 rounded text-[10px] font-bold text-slate-500">{acc.server}</span></td>
-                                                <td className="px-2 py-5 text-sm font-medium text-slate-500">{acc.job}</td>
-                                                <td className="px-2 py-5" onClick={(e)=>handleCopy(e, acc.passwordCode, '密碼')}>
-                                                    <span className="font-mono font-black text-blue-600 bg-blue-50 px-2 py-1 rounded text-sm">{acc.passwordCode}</span>
-                                                </td>
-                                                <td className="px-6 py-5 text-right opacity-0 group-hover:opacity-100 transition-opacity">
-                                                    <button onClick={(e) => { e.stopPropagation(); setEditingId(acc.id); setFormData(acc); setIsModalOpen(true); }} className="text-slate-400 hover:text-blue-600 mr-3"><Icon name="edit-3"/></button>
-                                                    <button onClick={(e) => { e.stopPropagation(); if(confirm('刪除？')) setAccounts(accounts.filter(a=>a.id!==acc.id)); }} className="text-slate-400 hover:text-red-600"><Icon name="trash-2"/></button>
-                                                </td>
-                                            </tr>
-                                            {expandedIds.includes(acc.id) && (
-                                                <tr className="bg-slate-50/50">
-                                                    <td colSpan="6" className="px-12 py-6 border-l-4 border-blue-500 shadow-inner">
-                                                        <div className="grid grid-cols-3 gap-6">
-                                                            <div><div className="text-[10px] font-black text-slate-400 uppercase mb-1">信箱</div><div className="text-sm font-bold">{acc.bindEmail || '--'}</div></div>
-                                                            <div><div className="text-[10px] font-black text-slate-400 uppercase mb-1">電話</div><div className="text-sm font-bold">{acc.bindPhone || '--'}</div></div>
-                                                            <div className="col-span-3 pt-2"><div className="text-[10px] font-black text-slate-400 uppercase mb-1">備註</div><div className="text-sm text-slate-600 bg-white p-3 rounded border">{acc.remark || '無'}</div></div>
-                                                        </div>
-                                                    </td>
-                                                </tr>
-                                            )}
-                                        </React.Fragment>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    </main>
-
-                    {isModalOpen && (
-                        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
-                            <form className="bg-white rounded-3xl w-full max-w-lg shadow-2xl p-8 space-y-4" onSubmit={(e) => {
-                                e.preventDefault();
-                                if(editingId) setAccounts(accounts.map(a => a.id === editingId ? {...formData, id: editingId} : a));
-                                else setAccounts([...accounts, {...formData, id: Date.now()}]);
-                                setIsModalOpen(false); setEditingId(null);
-                            }}>
-                                <h3 className="text-xl font-black mb-4">帳號資訊</h3>
-                                <div className="grid grid-cols-2 gap-4">
-                                    {['no','roleId','server','job','loginAccount','passwordCode','bindEmail','bindPhone'].map(key => (
-                                        <div key={key}>
-                                            <label className="text-[10px] font-black text-slate-400 uppercase mb-1 block">{key}</label>
-                                            <input type="text" className="w-full bg-slate-50 border rounded-xl px-4 py-2.5 text-sm font-bold outline-none focus:border-blue-500" 
-                                                value={formData[key]} onChange={e => setFormData({...formData, [key]: e.target.value})} />
-                                        </div>
-                                    ))}
-                                </div>
-                                <div className="flex gap-3 mt-6">
-                                    <button type="button" onClick={() => setIsModalOpen(false)} className="flex-1 py-3 bg-slate-100 rounded-xl font-bold">取消</button>
-                                    <button type="submit" className="flex-1 py-3 bg-blue-600 text-white rounded-xl font-black shadow-lg shadow-blue-100">儲存</button>
-                                </div>
-                            </form>
-                        </div>
-                    )}
-
-                    {copyFeedback && (
-                        <div className="fixed bottom-10 left-1/2 -translate-x-1/2 bg-black text-white px-8 py-3 rounded-2xl text-xs font-black shadow-2xl z-[100] animate-bounce">
-                            {copyFeedback} 已複製
-                        </div>
-                    )}
-                </div>
-            );
-        };
-
-        ReactDOM.createRoot(document.getElementById('root')).render(<App />);
-    </script>
-</body>
-</html>
+export default App;
