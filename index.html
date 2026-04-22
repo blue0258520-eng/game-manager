@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>遊戲帳號管理系統 - 高效率專業版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@500&display=swap');
+        body { font-family: 'Inter', -apple-system, sans-serif; background-color: #ffffff; }
+        .font-mono { font-family: 'JetBrains Mono', monospace; }
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; height: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #e2e8f0; border-radius: 10px; }
+        .table-row-compact:hover { background-color: #f8fafc; }
+        .truncate-cell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+
+        const Icon = ({ name, size = 14, className = "" }) => {
+            useEffect(() => { if (window.lucide) lucide.createIcons(); }, [name]);
+            return <i data-lucide={name} style={{ width: size, height: size }} className={className}></i>;
+        };
+
+        const App = () => {
+            const [accounts, setAccounts] = useState(() => {
+                const saved = localStorage.getItem('game_accounts_pro_v3');
+                return saved ? JSON.parse(saved) : [];
+            });
+
+            const [isModalOpen, setIsModalOpen] = useState(false);
+            const [editingId, setEditingId] = useState(null);
+            const [copyFeedback, setCopyFeedback] = useState(null);
+            const [expandedIds, setExpandedIds] = useState([]);
+            
+            const [filters, setFilters] = useState({
+                job: [], server: [], loginAccount: [], customTags: [], loginMethod: []
+            });
+
+            const initialForm = {
+                no: '', roleId: '', job: '', server: '', loginMethod: '',
+                loginAccount: '', passwordCode: '', bindEmail: '',
+                bindPhone: '', botSerial: '', birthday: '', customTags: [], remark: ''
+            };
+            const [formData, setFormData] = useState(initialForm);
+
+            useEffect(() => {
+                localStorage.setItem('game_accounts_pro_v3', JSON.stringify(accounts));
+            }, [accounts]);
+
+            // 自動提取唯一值供下拉選單與新增建議使用
+            const options = useMemo(() => {
+                const s = { job: new Set(), server: new Set(), loginAccount: new Set(), customTags: new Set(), loginMethod: new Set() };
+                accounts.forEach(acc => {
+                    if (acc.job) s.job.add(acc.job);
+                    if (acc.server) s.server.add(acc.server);
+                    if (acc.loginAccount) s.loginAccount.add(acc.loginAccount);
+                    if (acc.loginMethod) s.loginMethod.add(acc.loginMethod);
+                    if (acc.customTags) acc.customTags.forEach(t => s.customTags.add(t));
+                });
+                return {
+                    job: Array.from(s.job).sort(),
+                    server: Array.from(s.server).sort(),
+                    loginAccount: Array.from(s.loginAccount).sort(),
+                    customTags: Array.from(s.customTags).sort(),
+                    loginMethod: Array.from(s.loginMethod).sort()
+                };
+            }, [accounts]);
+
+            const filteredAccounts = useMemo(() => {
+                return accounts.filter(acc => {
+                    const mS = filters.server.length === 0 || filters.server.includes(acc.server);
+                    const mJ = filters.job.length === 0 || filters.job.includes(acc.job);
+                    const mA = filters.loginAccount.length === 0 || filters.loginAccount.includes(acc.loginAccount);
+                    const mM = filters.loginMethod.length === 0 || filters.loginMethod.includes(acc.loginMethod);
+                    const mT = filters.customTags.length === 0 || (acc.customTags && filters.customTags.every(t => acc.customTags.includes(t)));
+                    return mS && mJ && mA && mM && mT;
+                }).sort((a, b) => (parseInt(a.no) || 0) - (parseInt(b.no) || 0));
+            }, [accounts, filters]);
+
+            const copy = (e, text, label) => {
+                e.stopPropagation();
+                if (!text) return;
+                const el = document.createElement('textarea');
+                el.value = text;
+                document.body.appendChild(el);
+                el.select();
+                document.execCommand('copy');
+                document.body.removeChild(el);
+                setCopyFeedback(label);
+                setTimeout(() => setCopyFeedback(null), 800);
+            };
+
+            const toggleFilter = (type, val) => {
+                if (!val) return;
+                setFilters(p => {
+                    const currentList = p[type];
+                    const isExist = currentList.includes(val);
+                    return {
+                        ...p,
+                        [type]: isExist ? currentList.filter(v => v !== val) : [...currentList, val]
+                    };
+                });
+            };
+
+            const exportToTxt = () => {
+                if (filteredAccounts.length === 0) return;
+                let content = `遊戲帳號導出清單 - ${new Date().toLocaleString()}\n`;
+                content += `------------------------------------------\n\n`;
+                
+                filteredAccounts.forEach((acc, index) => {
+                    content += `[${index + 1}] 編號: ${acc.no}\n`;
+                    content += `角色ID: ${acc.roleId || '--'}\n`;
+                    content += `伺服器: ${acc.server || '--'} | 職業: ${acc.job || '--'}\n`;
+                    content += `登錄帳號: ${acc.loginAccount || '--'} (${acc.loginMethod || '--'})\n`;
+                    content += `密碼代號: ${acc.passwordCode || '--'}\n`;
+                    content += `綁定郵箱: ${acc.bindEmail || '--'}\n`;
+                    content += `綁定電話: ${acc.bindPhone || '--'}\n`;
+                    content += `掛機序號: ${acc.botSerial || '--'}\n`;
+                    content += `標籤: ${acc.customTags?.join(', ') || '無'}\n`;
+                    if (acc.remark) content += `備註: ${acc.remark}\n`;
+                    content += `\n------------------------------------------\n\n`;
+                });
+
+                const blob = new Blob([content], { type: 'text/plain' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `帳號管理清單_${new Date().toISOString().slice(0,10)}.txt`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            };
+
+            const getNextNo = () => {
+                if (accounts.length === 0) return "1";
+                const nos = accounts.map(a => parseInt(a.no)).filter(n => !isNaN(n));
+                const maxNo = nos.length > 0 ? Math.max(...nos) : 0;
+                return (maxNo + 1).toString();
+            };
+
+            const openAddModal = () => {
+                setFormData({ ...initialForm, no: getNextNo() });
+                setEditingId(null);
+                setIsModalOpen(true);
+            };
+
+            const handleQuickTag = (accId, tag) => {
+                const trimmed = tag.trim();
+                if (!trimmed) return;
+                setAccounts(prev => prev.map(acc => {
+                    if (acc.id === accId) {
+                        const tags = acc.customTags || [];
+                        return tags.includes(trimmed) ? acc : { ...acc, customTags: [...tags, trimmed] };
+                    }
+                    return acc;
+                }));
+            };
+
+            const removeTagFromAccount = (e, accId, tagToRemove) => {
+                e.stopPropagation();
+                setAccounts(prev => prev.map(acc => {
+                    if (acc.id === accId) {
+                        return { ...acc, customTags: acc.customTags.filter(t => t !== tagToRemove) };
+                    }
+                    return acc;
+                }));
+            };
+
+            return (
+                <div className="flex h-screen overflow-hidden bg-white text-slate-800">
+                    {/* 左側控制台 */}
+                    <aside className="w-56 bg-slate-900 shrink-0 flex flex-col border-r border-slate-800 shadow-xl z-20">
+                        <div className="p-4 border-b border-slate-800">
+                            <div className="flex items-center gap-2 text-blue-400 mb-1">
+                                <Icon name="database" size={18} />
+                                <span className="text-xs font-black uppercase tracking-widest">系統控制台</span>
+                            </div>
+                        </div>
+                        
+                        <div className="flex-1 overflow-y-auto p-3 space-y-4 custom-scrollbar">
+                            <FilterDropdown label="伺服器" icon="server" type="server" options={options.server} selected={filters.server} onToggle={toggleFilter} />
+                            <FilterDropdown label="帳號篩選" icon="at-sign" type="loginAccount" options={options.loginAccount} selected={filters.loginAccount} onToggle={toggleFilter} />
+                            <FilterDropdown label="登錄方式" icon="log-in" type="loginMethod" options={options.loginMethod} selected={filters.loginMethod} onToggle={toggleFilter} />
+                            <FilterDropdown label="職業" icon="user" type="job" options={options.job} selected={filters.job} onToggle={toggleFilter} />
+                            <FilterDropdown label="標籤" icon="tag" type="customTags" options={options.customTags} selected={filters.customTags} onToggle={toggleFilter} />
+                        </div>
+
+                        <div className="p-3 border-t border-slate-800">
+                            <button onClick={() => setFilters({job:[], server:[], loginAccount:[], customTags:[], loginMethod:[]})} className="w-full py-1.5 bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-slate-400 rounded transition-all">清除所有篩選</button>
+                        </div>
+                    </aside>
+
+                    {/* 右側列表 */}
+                    <main className="flex-1 flex flex-col min-w-0">
+                        <header className="h-10 border-b flex items-center justify-between px-4 bg-white shrink-0">
+                            <div className="flex items-center gap-4">
+                                <div className="text-[10px] font-bold text-slate-400">
+                                    統計：<span className="text-blue-600 font-black">{filteredAccounts.length}</span> / {accounts.length} 帳號
+                                </div>
+                                <button 
+                                    onClick={exportToTxt} 
+                                    disabled={filteredAccounts.length === 0}
+                                    className="text-[10px] flex items-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-600 px-2 py-0.5 rounded transition-all disabled:opacity-50"
+                                >
+                                    <Icon name="download" size={10} /> 導出 TXT
+                                </button>
+                            </div>
+                            <button onClick={openAddModal} className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded text-[11px] font-black transition-all flex items-center gap-1">
+                                <Icon name="plus" size={12} /> 新增帳號
+                            </button>
+                        </header>
+
+                        <div className="flex-1 overflow-auto custom-scrollbar">
+                            <table className="w-full border-collapse text-left table-fixed">
+                                <thead className="sticky top-0 bg-slate-50/95 backdrop-blur z-10 border-b shadow-sm">
+                                    <tr className="text-[10px] font-black text-slate-400 uppercase tracking-tighter">
+                                        <th className="pl-4 py-2 w-10">#</th>
+                                        <th className="px-2 py-2 w-24">角色 ID</th>
+                                        <th className="px-2 py-2 w-40">登錄帳號</th>
+                                        <th className="px-2 py-2 w-20">登錄方式</th>
+                                        <th className="px-2 py-2 w-20 text-center">伺服器</th>
+                                        <th className="px-2 py-2 w-20">職業</th>
+                                        <th className="px-2 py-2 w-24">密碼代號</th>
+                                        <th className="px-2 py-2">標籤</th>
+                                        <th className="pr-4 py-2 w-16 text-right">操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                    {filteredAccounts.map(acc => (
+                                        <React.Fragment key={acc.id}>
+                                            <tr 
+                                                className={`table-row-compact cursor-pointer text-[11px] group ${expandedIds.includes(acc.id) ? 'bg-blue-50/40' : ''}`}
+                                                onClick={() => setExpandedIds(p => p.includes(acc.id) ? p.filter(i => i !== acc.id) : [...p, acc.id])}
+                                            >
+                                                <td className="pl-4 py-1.5 font-mono font-bold text-slate-400">{acc.no}</td>
+                                                <td className="px-2 py-1.5">
+                                                    <div onClick={(e)=>copy(e, acc.roleId, 'ID')} className="truncate-cell font-mono hover:text-blue-600 font-medium">{acc.roleId || '--'}</div>
+                                                </td>
+                                                <td className="px-2 py-1.5">
+                                                    <div onClick={(e)=>copy(e, acc.loginAccount, '帳號')} className="truncate-cell font-black text-slate-700 hover:text-blue-600">{acc.loginAccount || '--'}</div>
+                                                </td>
+                                                <td className="px-2 py-1.5">
+                                                    <span className="bg-slate-100 px-1 py-0.5 rounded text-[9px] font-bold text-slate-500">{acc.loginMethod || '--'}</span>
+                                                </td>
+                                                <td className="px-2 py-1.5 text-center">
+                                                    <span className="text-orange-600 font-black text-[10px]">{acc.server || '--'}</span>
+                                                </td>
+                                                <td className="px-2 py-1.5">
+                                                    <span className="font-bold text-slate-600">{acc.job || '--'}</span>
+                                                </td>
+                                                <td className="px-2 py-1.5">
+                                                    <div onClick={(e)=>copy(e, acc.passwordCode, '密碼')} className="font-mono font-bold text-blue-600 hover:underline">{acc.passwordCode || '--'}</div>
+                                                </td>
+                                                <td className="px-2 py-1.5">
+                                                    <div className="flex flex-wrap gap-1">
+                                                        {acc.customTags?.slice(0, 2).map(t => (
+                                                            <span key={t} className="bg-blue-50 text-blue-500 border border-blue-100 px-1 rounded-[3px] text-[9px] font-bold">{t}</span>
+                                                        ))}
+                                                        {acc.customTags?.length > 2 && <span className="text-[9px] text-slate-300 font-bold">+{acc.customTags.length-2}</span>}
+                                                    </div>
+                                                </td>
+                                                <td className="pr-4 py-1.5 text-right">
+                                                    <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                                                        <button onClick={(e)=>{e.stopPropagation(); setFormData(acc); setEditingId(acc.id); setIsModalOpen(true);}} className="p-1 text-slate-400 hover:text-blue-600"><Icon name="edit-2" size={12}/></button>
+                                                        <button onClick={(e)=>{e.stopPropagation(); if(confirm('刪除帳號？')) setAccounts(accounts.filter(a => a.id !== acc.id));}} className="p-1 text-slate-400 hover:text-red-500"><Icon name="trash-2" size={12}/></button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                            {expandedIds.includes(acc.id) && (
+                                                <tr className="bg-slate-50/80 shadow-inner">
+                                                    <td colSpan="9" className="px-8 py-3">
+                                                        <div className="grid grid-cols-6 gap-6">
+                                                            <Detail label="綁定郵箱" value={acc.bindEmail} onCopy={(e)=>copy(e, acc.bindEmail, '郵箱')} />
+                                                            <Detail label="綁定電話" value={acc.bindPhone} onCopy={(e)=>copy(e, acc.bindPhone, '電話')} />
+                                                            <Detail label="掛機序號" value={acc.botSerial} onCopy={(e)=>copy(e, acc.botSerial, '序號')} />
+                                                            <Detail label="生日" value={acc.birthday} hideCopy />
+                                                            <div className="col-span-2">
+                                                                <span className="text-[9px] font-black text-slate-400 uppercase">標籤管理 (回車新增)</span>
+                                                                <div className="mt-1 flex flex-wrap gap-1 mb-1.5">
+                                                                    {acc.customTags?.map(t => (
+                                                                        <span key={t} className="flex items-center gap-1 bg-blue-600 text-white px-1.5 py-0.5 rounded text-[9px] font-bold shadow-sm">
+                                                                            {t} <button onClick={(e) => removeTagFromAccount(e, acc.id, t)} className="hover:text-red-200 transition-colors"><Icon name="x" size={8} /></button>
+                                                                        </span>
+                                                                    ))}
+                                                                </div>
+                                                                <input type="text" placeholder="+ 輸入標籤..." className="w-full bg-white border border-slate-200 rounded px-2 py-1 text-[10px] outline-none focus:border-blue-500" onKeyDown={(e) => { if(e.key==='Enter') { handleQuickTag(acc.id, e.target.value); e.target.value=''; } }} />
+                                                            </div>
+                                                            <div className="col-span-6 border-t border-slate-200 pt-2 flex items-start gap-2">
+                                                                <span className="text-[9px] font-black text-slate-400 uppercase shrink-0 mt-0.5">備註：</span>
+                                                                <p className="text-[11px] text-slate-500 italic">{acc.remark || '暫無備註'}</p>
+                                                            </div>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            )}
+                                        </React.Fragment>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </main>
+
+                    {/* 快捷新增/修改彈窗 */}
+                    {isModalOpen && (
+                        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+                            <div className="bg-white rounded-xl w-full max-w-lg shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
+                                <div className="px-6 py-4 border-b flex justify-between items-center bg-slate-50">
+                                    <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest">{editingId ? '修改' : '新增'}帳號資訊</h3>
+                                    <button onClick={() => setIsModalOpen(false)} className="p-1 hover:bg-slate-200 rounded-full transition-colors"><Icon name="x" size={16}/></button>
+                                </div>
+                                <form className="p-6 grid grid-cols-2 gap-3" onSubmit={(e)=>{
+                                    e.preventDefault();
+                                    if(editingId) setAccounts(accounts.map(a => a.id === editingId ? {...formData, id: editingId} : a));
+                                    else setAccounts([...accounts, {...formData, id: Date.now()}]);
+                                    setIsModalOpen(false);
+                                }}>
+                                    <div className="col-span-1"><FormInput label="流水編號" value={formData.no} onChange={v=>setFormData({...formData, no:v})} required /></div>
+                                    <div className="col-span-1"><FormInput label="角色 ID" value={formData.roleId} onChange={v=>setFormData({...formData, roleId:v})} /></div>
+                                    <FormInput label="登錄帳號" value={formData.loginAccount} onChange={v=>setFormData({...formData, loginAccount:v})} suggestions={options.loginAccount} required />
+                                    <FormInput label="登錄方式" value={formData.loginMethod} onChange={v=>setFormData({...formData, loginMethod:v})} suggestions={options.loginMethod} />
+                                    <FormInput label="密碼代號" value={formData.passwordCode} onChange={v=>setFormData({...formData, passwordCode:v})} />
+                                    <FormInput label="伺服器" value={formData.server} onChange={v=>setFormData({...formData, server:v})} suggestions={options.server} />
+                                    <FormInput label="職業" value={formData.job} onChange={v=>setFormData({...formData, job:v})} suggestions={options.job} />
+                                    <FormInput label="生日 (MM-DD)" value={formData.birthday} onChange={v=>setFormData({...formData, birthday:v})} />
+                                    <FormInput label="綁定郵箱" value={formData.bindEmail} onChange={v=>setFormData({...formData, bindEmail:v})} />
+                                    <FormInput label="綁定電話" value={formData.bindPhone} onChange={v=>setFormData({...formData, bindPhone:v})} />
+                                    <div className="col-span-2"><FormInput label="掛機序號" value={formData.botSerial} onChange={v=>setFormData({...formData, botSerial:v})} /></div>
+                                    <div className="col-span-2">
+                                        <label className="text-[9px] font-black text-slate-400 uppercase">備註</label>
+                                        <textarea className="w-full px-3 py-1.5 mt-1 bg-slate-50 border border-slate-200 rounded text-xs outline-none focus:border-blue-500 font-bold" rows="2" value={formData.remark} onChange={e=>setFormData({...formData, remark: e.target.value})}></textarea>
+                                    </div>
+                                    <div className="col-span-2 pt-2 flex gap-2">
+                                        <button type="button" onClick={() => setIsModalOpen(false)} className="flex-1 py-2 text-xs font-bold text-slate-400 border border-slate-100 rounded hover:bg-slate-50 transition-colors">取消</button>
+                                        <button type="submit" className="flex-1 py-2 bg-blue-600 text-white text-xs font-black rounded shadow-lg shadow-blue-100 hover:bg-blue-700 transition-all">確認儲存</button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* 複製反饋 */}
+                    {copyFeedback && (
+                        <div className="fixed bottom-6 right-6 bg-slate-900 text-white px-4 py-2 rounded-lg flex items-center gap-2 shadow-2xl animate-in slide-in-from-right-full">
+                            <div className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></div>
+                            <span className="text-[10px] font-black uppercase tracking-widest">{copyFeedback} 已成功複製</span>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const FilterDropdown = ({ label, icon, options, selected, onToggle, type }) => (
+            <div className="space-y-1.5">
+                <div className="text-[10px] font-black text-slate-500 uppercase flex items-center gap-1.5">
+                    <Icon name={icon} size={12} /> {label}
+                </div>
+                <select 
+                    className="w-full bg-slate-800 border-none rounded px-2 py-1.5 text-[11px] text-slate-300 outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer" 
+                    onChange={(e) => {
+                        if (e.target.value) {
+                            onToggle(type, e.target.value); 
+                            e.target.value='';
+                        }
+                    }}
+                    value=""
+                >
+                    <option value="">選擇加入篩選...</option>
+                    {options.filter(o => !selected.includes(o)).map(opt => (
+                        <option key={opt} value={opt}>{opt}</option>
+                    ))}
+                </select>
+                <div className="flex flex-wrap gap-1 mt-1">
+                    {selected.map(val => (
+                        <span key={val} className="flex items-center gap-1 bg-blue-600 text-white border border-blue-400 px-1.5 py-0.5 rounded text-[9px] font-bold shadow-sm">
+                            {val} <button onClick={() => onToggle(type, val)} className="hover:text-red-200 transition-colors"><Icon name="x" size={8} /></button>
+                        </span>
+                    ))}
+                </div>
+            </div>
+        );
+
+        const Detail = ({ label, value, onCopy, hideCopy }) => (
+            <div className="space-y-1">
+                <span className="text-[9px] font-black text-slate-400 uppercase tracking-tighter">{label}</span>
+                <div 
+                    onClick={hideCopy ? null : onCopy} 
+                    className={`flex items-center justify-between bg-white border border-slate-200 px-2 py-1.5 rounded text-[11px] font-bold text-slate-700 transition-all ${hideCopy ? '' : 'cursor-pointer hover:border-blue-400 hover:shadow-sm'}`}
+                >
+                    <span className="truncate">{value || '--'}</span>
+                    {!hideCopy && <Icon name="copy" size={10} className="text-slate-300" />}
+                </div>
+            </div>
+        );
+
+        const FormInput = ({ label, value, onChange, required, suggestions }) => {
+            const listId = `list-${label.replace(/\s+/g, '')}`;
+            return (
+                <div className="space-y-1">
+                    <label className="text-[9px] font-black text-slate-400 uppercase">{label}</label>
+                    <input 
+                        type="text" 
+                        required={required} 
+                        value={value} 
+                        onChange={e => onChange(e.target.value)} 
+                        list={suggestions ? listId : undefined}
+                        className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded outline-none focus:border-blue-500 text-xs font-bold transition-all" 
+                    />
+                    {suggestions && (
+                        <datalist id={listId}>
+                            {suggestions.map(s => <option key={s} value={s} />)}
+                        </datalist>
+                    )}
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
